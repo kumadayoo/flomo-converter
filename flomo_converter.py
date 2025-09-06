@@ -54,13 +54,15 @@ class FlomoNote:
     
     def to_obsidian_content(self, media_folder: str = "attachments", 
                            include_images: bool = True,
-                           include_audio: bool = False) -> str:
+                           include_audio: bool = False,
+                           use_standard_markdown: bool = False) -> str:
         """转换为 Obsidian 格式的内容
         
         Args:
             media_folder: 媒体文件存放文件夹
             include_images: 是否包含图片
             include_audio: 是否包含音频
+            use_standard_markdown: 是否使用标准 Markdown 格式（用于单文件导出）
         """
         # 先使用 BeautifulSoup 解析
         soup = BeautifulSoup(self.raw_content, 'html.parser')
@@ -70,13 +72,23 @@ class FlomoNote:
             for file_path in self.files:
                 file_name = os.path.basename(file_path)
                 if file_path.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.bmp')):
-                    # 图片: 替换为 Obsidian 格式
-                    obsidian_path = f"![[{media_folder}/{file_name}]]"
-                    text = text.replace(f'<img src="{file_path}" />', obsidian_path)
+                    # 图片: 根据格式选择
+                    if use_standard_markdown:
+                        # 标准 Markdown 格式
+                        markdown_path = f"![]({media_folder}/{file_name})"
+                    else:
+                        # Obsidian 格式
+                        markdown_path = f"![[{media_folder}/{file_name}]]"
+                    text = text.replace(f'<img src="{file_path}" />', markdown_path)
                 elif file_path.lower().endswith(('.m4a', '.mp3', '.wav')):
                     # 音频: 转换为链接格式
-                    obsidian_path = f"[[{media_folder}/{file_name}]]"
-                    text = text.replace(f'<img src="{file_path}" />', obsidian_path)
+                    if use_standard_markdown:
+                        # 标准 Markdown 格式（音频作为链接）
+                        markdown_path = f"[{file_name}]({media_folder}/{file_name})"
+                    else:
+                        # Obsidian 格式
+                        markdown_path = f"[[{media_folder}/{file_name}]]"
+                    text = text.replace(f'<img src="{file_path}" />', markdown_path)
             return text
         
         # 转换为 Markdown
@@ -172,9 +184,15 @@ class FlomoNote:
             for file_path in self.files:
                 file_name = os.path.basename(file_path)
                 if file_path.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.bmp')) and include_images:
-                    media_links.append(f"![[{media_folder}/{file_name}]]")
+                    if use_standard_markdown:
+                        media_links.append(f"![]({media_folder}/{file_name})")
+                    else:
+                        media_links.append(f"![[{media_folder}/{file_name}]]")
                 elif file_path.lower().endswith(('.m4a', '.mp3', '.wav')) and include_audio:
-                    media_links.append(f"[[{media_folder}/{file_name}]]")
+                    if use_standard_markdown:
+                        media_links.append(f"[{file_name}]({media_folder}/{file_name})")
+                    else:
+                        media_links.append(f"[[{media_folder}/{file_name}]]")
             
             if media_links and not any(link in markdown_content for link in media_links):
                 markdown_content += "\n\n" + "\n".join(media_links)
@@ -238,8 +256,8 @@ class FlomoToObsidianConverter:
             # 移除笔记前的标签展示
             markdown_parts.append("\n")
             
-            # 添加笔记内容
-            content = note.to_obsidian_content("attachments", include_images, include_audio)
+            # 添加笔记内容（使用标准 Markdown 格式）
+            content = note.to_obsidian_content("attachments", include_images, include_audio, use_standard_markdown=True)
             markdown_parts.append(content)
             
             # 添加分隔线（除了最后一条）
@@ -348,23 +366,42 @@ class FlomoToObsidianConverter:
                     f.write(markdown_content)
                 
                 # 如果需要复制媒体文件
-                if (include_images or include_audio) and any(note.files for note in self.notes):
-                    attachments_dir = output_path / "attachments"
-                    attachments_dir.mkdir(exist_ok=True)
+                if (include_images or include_audio):
+                    # 检查是否有需要复制的文件
+                    files_to_copy = []
+                    for note in self.notes:
+                        for file_path in note.files:
+                            file_name = os.path.basename(file_path)
+                            is_image = file_path.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.bmp', '.svg', '.webp'))
+                            is_audio = file_path.lower().endswith(('.m4a', '.mp3', '.wav'))
+                            
+                            if (is_image and include_images) or (is_audio and include_audio):
+                                files_to_copy.append(file_path)
                     
-                    file_dir = temp_dir / main_html.parent / "file"
-                    if file_dir.exists():
-                        for note in self.notes:
-                            for file_path in note.files:
-                                file_name = os.path.basename(file_path)
-                                is_image = file_path.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.bmp'))
-                                is_audio = file_path.lower().endswith(('.m4a', '.mp3', '.wav'))
-                                
-                                if (is_image and include_images) or (is_audio and include_audio):
-                                    source_file = temp_dir / main_html.parent / file_path
+                    # 如果有文件需要复制
+                    if files_to_copy:
+                        attachments_dir = output_path / "attachments"
+                        attachments_dir.mkdir(exist_ok=True)
+                        
+                        # 尝试从 temp_dir 的根目录查找文件
+                        for file_path in files_to_copy:
+                            file_name = os.path.basename(file_path)
+                            
+                            # 尝试多个可能的路径
+                            possible_paths = [
+                                temp_dir / file_path,  # 直接路径
+                                temp_dir / main_html.parent / file_path,  # 相对于 HTML 文件的路径
+                                temp_dir / Path(file_path).name,  # 只用文件名
+                            ]
+                            
+                            # 递归查找文件
+                            for root, dirs, files in os.walk(temp_dir):
+                                if file_name in files:
+                                    source_file = Path(root) / file_name
                                     if source_file.exists():
                                         dest_file = attachments_dir / file_name
                                         shutil.copy2(source_file, dest_file)
+                                        break
                 
             else:
                 # Obsidian 格式（原有逻辑）

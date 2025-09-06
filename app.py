@@ -166,17 +166,19 @@ if uploaded_file is not None:
                         if export_format == "markdown":
                             # Markdown 格式处理
                             markdown_content = None
-                            has_attachments = False
+                            has_images = False
                             
-                            # 从 ZIP 中提取内容和检查附件
+                            # 从 ZIP 中提取内容和检查是否有图片
                             with zipfile.ZipFile(io.BytesIO(zip_data), 'r') as zf:
                                 file_list = zf.namelist()
                                 for file_name in file_list:
                                     if file_name.endswith('.md'):
                                         with zf.open(file_name) as md_file:
                                             markdown_content = md_file.read().decode('utf-8')
-                                    elif not file_name.endswith('/'):  # 不是目录
-                                        has_attachments = True
+                                    # 检查是否有附件目录或图片文件
+                                    elif 'attachments/' in file_name or any(file_name.lower().endswith(ext) for ext in ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.svg', '.webp', '.m4a', '.mp3', '.wav']):
+                                        if any(file_name.lower().endswith(ext) for ext in ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.svg', '.webp']):
+                                            has_images = True
                             
                             if markdown_content:
                                 # 获取时间戳
@@ -200,18 +202,18 @@ if uploaded_file is not None:
                                 col1, col2 = st.columns([1, 1])
                                 
                                 with col1:
-                                    if has_attachments:
-                                        # 有附件时下载 ZIP
+                                    if has_images:
+                                        # 有图片时必须下载 ZIP（包含图片文件）
                                         st.download_button(
-                                            label="📦 下载 MD + 附件",
+                                            label="📦 下载 MD + 图片",
                                             data=zip_data,
                                             file_name=f"flomo_export_{timestamp}.zip",
                                             mime="application/zip",
                                             use_container_width=True,
-                                            help="包含 Markdown 文件和所有附件"
+                                            help="包含 Markdown 文件和所有图片"
                                         )
                                     else:
-                                        # 无附件时直接下载 MD
+                                        # 无图片时直接下载 MD 文件
                                         st.download_button(
                                             label="📥 下载 Markdown 文件",
                                             data=markdown_content,
@@ -225,8 +227,8 @@ if uploaded_file is not None:
                                     char_count = f"{len(display_content):,}"
                                     line_count = f"{len(display_content.splitlines())}"
                                     stats_text = f"📊 {char_count} 字符 · {line_count} 行"
-                                    if has_attachments:
-                                        stats_text += " · 含附件"
+                                    if has_images:
+                                        stats_text += " · 含图片"
                                     # 使用 HTML 实现垂直居中
                                     st.markdown(f"""
                                     <div style="height: 38px; display: flex; align-items: center; color: #808495; font-size: 14px;">
